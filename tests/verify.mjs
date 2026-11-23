@@ -5,13 +5,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createContext, Script } from 'node:vm';
 
 const regions = ['香港', '日本', '美国', '新加坡', '台湾'];
-const specialRegions = ['低倍率节点', '高倍率节点', '家宽节点', '其他节点'];
+const specialRegions = ['低倍率节点', '高倍率节点', '家宽节点', '高速节点', '其他节点'];
 const homeSuffix = '-家宽节点';
+const fastSuffix = '-高速节点';
 const autoSuffix = '-自动选择';
 const defaults = {
   极简国内外分流模式: false,
   隐藏地区手动选择组: false,
   生成家宽节点组: true,
+  生成高速节点组: true,
   生成地区自动选择组: true,
   生成高低倍率组: true,
   自动选择: true,
@@ -24,13 +26,14 @@ const matrixOptions = [
   '极简国内外分流模式',
   '隐藏地区手动选择组',
   '生成家宽节点组',
+  '生成高速节点组',
   '生成地区自动选择组',
   '生成高低倍率组',
   '自动选择',
 ];
 
 function entry(id, name, regionNames = [], attributes = {}) {
-  return { id, name, regions: regionNames, home: false, ...attributes };
+  return { id, name, regions: regionNames, home: false, fast: false, ...attributes };
 }
 
 function mixedFixture() {
@@ -41,12 +44,19 @@ function mixedFixture() {
       entry('hk-isp', 'HK ISP B', ['香港'], { home: true }),
       entry('hk-normal', 'HKG 普通 A', ['香港']),
       entry('hk-invisible', 'H\u200bK I\u200bSP 零宽', ['香港'], { home: true }),
+      entry('hk-fast', '香港 高速 A', ['香港'], { fast: true }),
+      entry('hk-game', 'HK 游戏 B', ['香港'], { fast: true }),
+      entry('hk-overlap', '香港 家宽 高速 游戏', ['香港'], { home: true, fast: true }),
+      entry('hk-fast-invisible', '香\u200b港 高\u200b速', ['香港'], { fast: true }),
       entry('jp-res', 'JP RES A', ['日本'], { home: true }),
       entry('jp-residential', 'Japan residential B', ['日本'], { home: true }),
       entry('jp-invisible', '日\u200b本 原生\u2060IP C', ['日本'], { home: true }),
+      entry('jp-fast', '日本 高速 01', ['日本'], { fast: true }),
+      entry('jp-game', 'JP 游戏 02', ['日本'], { fast: true }),
       entry('jp-normal', '日本 普通 A', ['日本']),
       entry('us-native', 'US 原生 IP A', ['美国'], { home: true }),
       entry('us-home', '美国 家宽 B', ['美国'], { home: true }),
+      entry('us-game', 'US 游戏 A', ['美国'], { fast: true }),
       entry('us-normal', 'USA 普通 A', ['美国'], { dialer: '香港 住宅 A' }),
       entry('us-substring', 'US FOREST CRISP', ['美国']),
       entry('sg-normal', 'SG 普通 A', ['新加坡']),
@@ -60,6 +70,7 @@ function mixedFixture() {
         rate: 'high',
       }),
       entry('other-home', '德国 residential A', [], { home: true }),
+      entry('other-fast', '德国 高速 A', [], { fast: true }),
       entry('other-normal', '法国 普通 A'),
       entry('other-low', '德国 低倍 RES', [], { home: true, rate: 'low' }),
       entry('other-high', '英国 ISP 5倍', [], { home: true, rate: 'high' }),
@@ -78,7 +89,9 @@ function mixedFixture() {
       entry('custom-collision', '香港 住宅 A', ['香港'], { home: true }),
       entry('custom-collision-again', '香港 住宅 A', ['香港'], { home: true }),
       entry('custom-tw', 'TW RES 自定义', ['台湾'], { home: true }),
+      entry('custom-jp-fast', '日本 高速 自定义', ['日本'], { fast: true }),
       entry('custom-high', 'US ISP 9x 自定义', ['美国'], { home: true, rate: 'high' }),
+      entry('custom-fast-hk', 'HK 游戏 自定义', ['香港'], { fast: true }),
       entry('custom-other', '挪威 residential 自定义', [], { home: true }),
     ],
   };
@@ -193,6 +206,7 @@ export function verifySource(source, upstreamSource) {
   const expectedSelectOptions = referenceMetadata.selectOptions;
   const expectedAutoOptions = referenceMetadata.autoOptions;
   const expectedHomeIcon = `${referenceMetadata.iconBase}Home.svg`;
+  const expectedFastIcon = `${referenceMetadata.iconBase}Available.svg`;
   let checks = 0;
   let scenarios = 0;
   const equal = (actual, expected, message) => {
@@ -226,19 +240,24 @@ export function verifySource(source, upstreamSource) {
     const nodesOf = (predicate) =>
       outputNodes.filter((proxy) => predicate(metadata.get(proxy.password))).map((proxy) => proxy.name);
     const allowedHomes = [];
+    const allowedFasts = [];
     const regionManualNames = new Set();
 
     for (const region of regions) {
       const names = nodesOf((node) => node.regions.includes(region));
       const homeNames = nodesOf((node) => node.regions.includes(region) && node.home);
+      const fastNames = nodesOf((node) => node.regions.includes(region) && node.fast);
       const autoName = `${region}${autoSuffix}`;
       const homeName = `${region}${homeSuffix}`;
+      const fastName = `${region}${fastSuffix}`;
       const present = !options.极简国内外分流模式 && names.length > 0;
       const autoPresent = present && options.生成地区自动选择组;
       const homePresent = present && options.生成家宽节点组 && homeNames.length > 0;
+      const fastPresent = present && options.生成高速节点组 && fastNames.length > 0;
       equal(byName.has(region), present, `${prefix}: ${region}手动组生成条件`);
       equal(byName.has(autoName), autoPresent, `${prefix}: ${autoName}生成条件`);
       equal(byName.has(homeName), homePresent, `${prefix}: ${homeName}生成条件`);
+      equal(byName.has(fastName), fastPresent, `${prefix}: ${fastName}生成条件`);
       if (!present) continue;
       regionManualNames.add(region);
       const manual = byName.get(region);
@@ -247,9 +266,10 @@ export function verifySource(source, upstreamSource) {
         [
           ...(autoPresent ? [autoName] : []),
           ...(homePresent ? [homeName] : []),
+          ...(fastPresent ? [fastName] : []),
           ...names,
         ],
-        `${prefix}: ${region}必须普通自动第一、家宽节点第二、原节点随后`,
+        `${prefix}: ${region}依次包含普通自动、家宽、高速与原节点`,
       );
       equal(manual.type, 'select', `${prefix}: ${region}保持手动 select`);
       equal(manual.hidden, options.隐藏地区手动选择组, `${prefix}: ${region}手动隐藏开关`);
@@ -289,11 +309,30 @@ export function verifySource(source, upstreamSource) {
         equal(home['include-all'], undefined, `${prefix}: ${homeName}不能绕过地区交集`);
         equal(home['include-all-proxies'], undefined, `${prefix}: ${homeName}不能包含全部节点`);
       }
+      if (fastPresent) {
+        allowedFasts.push(fastName);
+        const fast = byName.get(fastName);
+        equal(
+          fast,
+          {
+            ...expectedAutoOptions,
+            name: fastName,
+            proxies: fastNames,
+            icon: expectedFastIcon,
+            hidden: true,
+          },
+          `${prefix}: ${fastName}仅包含当前地区游戏或高速节点，隐藏独立卡片`,
+        );
+        equal(new Set(fast.proxies).size, fast.proxies.length, `${prefix}: ${fastName}无重复节点`);
+        equal(fast['include-all'], undefined, `${prefix}: ${fastName}不包含全部提供器`);
+        equal(fast['include-all-proxies'], undefined, `${prefix}: ${fastName}不绕过交集`);
+      }
     }
     const specialNodes = {
       低倍率节点: nodesOf((node) => node.rate === 'low'),
       高倍率节点: nodesOf((node) => node.rate === 'high'),
       家宽节点: nodesOf((node) => node.home),
+      高速节点: nodesOf((node) => node.fast),
       其他节点: nodesOf((node) => node.regions.length === 0),
     };
     const globalHome = byName.get('家宽节点');
@@ -320,27 +359,55 @@ export function verifySource(source, upstreamSource) {
         }
       }
     }
+    const globalFast = byName.get('高速节点');
+    if (globalFast) {
+      equal(
+        globalFast.proxies,
+        [
+          ...(options.生成地区自动选择组 ? ['高速节点-自动选择'] : []),
+          ...allowedFasts,
+          ...specialNodes.高速节点,
+        ],
+        `${prefix}: 高速节点依次包含自动选择、地区高速入口、原高速单节点`,
+      );
+      equal(globalFast.icon, expectedFastIcon, `${prefix}: 高速节点图标`);
+      equal(globalFast.hidden, options.隐藏地区手动选择组, `${prefix}: 高速节点遵循手动隐藏开关`);
+      if (globalHome) {
+        const visibleNames = groups.filter((group) => !group.hidden).map((group) => group.name);
+        if (!options.隐藏地区手动选择组) {
+          equal(
+            visibleNames.indexOf('高速节点'),
+            visibleNames.indexOf('家宽节点') + 1,
+            `${prefix}: 高速独立卡片紧跟家宽独立卡片`,
+          );
+        }
+      }
+    }
 
     for (const special of specialRegions) {
       const names = specialNodes[special];
       const enabled = special === '家宽节点'
         ? options.生成家宽节点组
-        : special === '其他节点' || options.生成高低倍率组;
+        : special === '高速节点'
+          ? options.生成高速节点组
+          : special === '其他节点' || options.生成高低倍率组;
       const present = !options.极简国内外分流模式 && enabled && names.length > 0;
       const autoName = `${special}${autoSuffix}`;
       const autoPresent = present && options.生成地区自动选择组;
       equal(byName.has(special), present, `${prefix}: ${special}保持原生成条件`);
       equal(byName.has(autoName), autoPresent, `${prefix}: ${autoName}保持原生成条件`);
       equal(byName.has(`${special}${homeSuffix}`), false, `${prefix}: ${special}不派生家宽组`);
+      equal(byName.has(`${special}${fastSuffix}`), false, `${prefix}: ${special}不派生高速组`);
       if (!present) continue;
       equal(
         byName.get(special).proxies,
         [
           ...(autoPresent ? [autoName] : []),
           ...(special === '家宽节点' ? allowedHomes : []),
+          ...(special === '高速节点' ? allowedFasts : []),
           ...names,
         ],
-        `${prefix}: ${special}自动选择前移，原节点顺序保留`,
+        `${prefix}: ${special}自动选择前移，地区分组入口随后，原节点顺序保留`,
       );
       equal(
         byName.get(special).hidden,
@@ -362,6 +429,18 @@ export function verifySource(source, upstreamSource) {
       `${prefix}: 只为真实地区生成非空家宽组`,
     );
     const homeSet = new Set(allowedHomes);
+    const fastSet = new Set(allowedFasts);
+    const addedSet = new Set([
+      ...allowedHomes,
+      ...allowedFasts,
+      '高速节点',
+      '高速节点-自动选择',
+    ]);
+    equal(
+      groups.filter((group) => group.name.endsWith(fastSuffix)).map((group) => group.name).sort(),
+      [...allowedFasts].sort(),
+      `${prefix}: 仅为实际存在的高速地区生成分组`,
+    );
     equal(
       [...(byName.get('GLOBAL')?.proxies ?? [])].sort(),
       groups.filter((group) => group.name !== 'GLOBAL').map((group) => group.name).sort(),
@@ -380,6 +459,13 @@ export function verifySource(source, upstreamSource) {
           (group.proxies ?? []).filter((name) => homeSet.has(name)),
           [],
           `${prefix}: ${group.name}不得直接插入地区家宽组`,
+        );
+      }
+      if (group.name !== 'GLOBAL' && group.name !== '高速节点' && !regionManualNames.has(group.name)) {
+        equal(
+          (group.proxies ?? []).filter((name) => fastSet.has(name)),
+          [],
+          `${prefix}: ${group.name}不得直接插入地区高速组`,
         );
       }
     }
@@ -404,7 +490,7 @@ export function verifySource(source, upstreamSource) {
         `${prefix}: DNS、hosts、规则、providers、节点及所有非目标字段与上游一致`,
       );
       equal(
-        groups.filter((group) => !homeSet.has(group.name)).map((group) => group.name),
+        groups.filter((group) => !addedSet.has(group.name)).map((group) => group.name),
         baseline.output['proxy-groups'].map((group) => group.name),
         `${prefix}: 原分组及其相对顺序保持不变`,
       );
@@ -415,13 +501,16 @@ export function verifySource(source, upstreamSource) {
           expected.proxies = [
             ...(options.生成地区自动选择组 ? [ordinaryAuto] : []),
             ...(homeSet.has(`${original.name}${homeSuffix}`) ? [`${original.name}${homeSuffix}`] : []),
+            ...(fastSet.has(`${original.name}${fastSuffix}`) ? [`${original.name}${fastSuffix}`] : []),
             ...(original.name === '家宽节点' ? allowedHomes : []),
             ...original.proxies.filter((name) => name !== ordinaryAuto),
           ];
         }
         const candidateGroup = structuredClone(byName.get(original.name));
         if (original.name === 'GLOBAL') {
-          candidateGroup.proxies = candidateGroup.proxies.filter((name) => !homeSet.has(name));
+          candidateGroup.proxies = candidateGroup.proxies.filter((name) => !addedSet.has(name));
+        } else if (!regionManualNames.has(original.name) && !specialRegions.includes(original.name)) {
+          candidateGroup.proxies = candidateGroup.proxies.filter((name) => name !== '高速节点');
         }
         equal(candidateGroup, expected, `${prefix}: 原策略组 ${original.name}仅有授权改动`);
       }
@@ -471,7 +560,7 @@ export function verifySource(source, upstreamSource) {
       custom: [],
     },
     { 生成地区自动选择组: false },
-          '普通自动关闭仍生成家宽选择',
+    '普通自动关闭仍生成家宽选择',
   );
   verifyCase(
     {
@@ -483,7 +572,25 @@ export function verifySource(source, upstreamSource) {
       custom: [],
     },
     {},
-          '特殊组不派生地区家宽组',
+    '特殊组不派生地区家宽组',
+  );
+  verifyCase(
+    {
+      name: '仅有高速、无家宽且普通自动关闭',
+      entries: [entry('only-game', 'JP 游戏 唯一', ['日本'], { fast: true })],
+      custom: [],
+    },
+    { 生成家宽节点组: false, 生成地区自动选择组: false },
+    '高速开关独立于家宽和普通自动',
+  );
+  verifyCase(
+    {
+      name: '非支持地区的高速节点',
+      entries: [entry('other-game', '德国 游戏', [], { fast: true })],
+      custom: [],
+    },
+    {},
+    '非支持地区只进入全局高速与其他节点',
   );
   verifyCase(
     {
@@ -503,7 +610,7 @@ export function verifySource(source, upstreamSource) {
     '保留原 main(config) 入口',
   );
   truth(
-    /^function\s+createRegionGroup\s*\(\s*name\s*,\s*icon\s*,\s*proxies\s*,\s*homeProxies\s*=\s*\[\s*\]\s*\)/u
+    /^function\s+createRegionGroup\s*\(\s*name\s*,\s*icon\s*,\s*proxies\s*,\s*homeProxies\s*=\s*\[\s*\]\s*,\s*fastProxies\s*=\s*\[\s*\]\s*\)/u
       .test(metadata.regionSource),
     'createRegionGroup 必须接受默认空数组 homeProxies',
   );
@@ -511,14 +618,18 @@ export function verifySource(source, upstreamSource) {
     equal(metadata.selectOptions, expectedSelectOptions, '原 select 公共策略不变');
     equal(metadata.autoOptions, expectedAutoOptions, '原 url-test 公共策略不变');
     equal(metadata.mainSource, originalMetadata.mainSource, '原 main(config) 实现完整保留');
-    equal(metadata.options, originalMetadata.options, '原开关及默认值完整保留');
+    equal(
+      metadata.options,
+      { ...originalMetadata.options, 生成高速节点组: true },
+      '原开关及默认值完整保留，仅新增默认开启的高速开关',
+    );
   }
 
   return {
     checks,
     scenarios,
     comparedWithUpstream: Boolean(upstream),
-    summary: `${scenarios} 个场景、${checks} 项断言通过；覆盖 64 组开关组合、地区交集与原功能回归`
+    summary: `${scenarios} 个场景、${checks} 项断言通过；覆盖 ${2 ** matrixOptions.length} 组开关组合、地区交集与原功能回归`
       + (upstream ? '，已逐项对比上游输出。' : '；未提供上游源码，未执行上游差异比较。'),
   };
 }
