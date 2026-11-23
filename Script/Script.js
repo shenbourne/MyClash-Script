@@ -34,6 +34,7 @@ const ruleOptionsEnable = {
   隐藏地区手动选择组: false, // 是否隐藏地区手动选择策略组
   生成高低倍率组: true, // 是否生成低倍率/高倍率策略组
   生成家宽节点组: true, // 是否生成家宽（住宅/原生 IP）节点策略组
+  生成高速节点组: true, // 是否生成高速（游戏/高速）节点策略组
   分流组添加所有节点: false, // 是否为分流策略组添加所有节点
   过滤低倍率节点: false, // 是否过滤低倍率节点
   过滤高倍率节点: false, // 是否过滤高倍率节点
@@ -185,6 +186,7 @@ const rateRegionDefinitions = [
 
 // 定义家宽（住宅/原生 IP）节点策略组
 const homeRegionName = '家宽节点';
+const fastRegionName = '高速节点';
 
 const homeRegionDefinitions = [
   {
@@ -192,9 +194,14 @@ const homeRegionDefinitions = [
     regex: /家宽|住宅|原生\s*IP|家庭宽带|\bISP\b|\bRES\b|residential/i,
     icon: `${iconBaseUrl}Home.svg`,
   },
+  {
+    name: fastRegionName,
+    regex: /游戏|高速/i,
+    icon: `${iconBaseUrl}Available.svg`,
+  },
 ];
 
-// 全部策略组定义（地区 + 倍率 + 家宽），统一用于节点匹配与归类
+// 全部策略组定义（地区 + 倍率 + 家宽 + 高速），统一用于节点匹配与归类
 const allRegionDefinitions = [...regionDefinitions, ...rateRegionDefinitions, ...homeRegionDefinitions];
 
 // Rule Providers 通用配置
@@ -613,15 +620,17 @@ function filterAndNormalizeProxies(config) {
  * 构建地区策略组，可附带自动选择组
  */
 /* shenb-region-home-v1 */
-function createRegionGroup(name, icon, proxies, homeProxies = []) {
+function createRegionGroup(name, icon, proxies, homeProxies = [], fastProxies = []) {
   const generateRegionAutoSelectEnabled = ruleOptionsEnable.生成地区自动选择组;
   const hideManualSelectGroupEnabled = ruleOptionsEnable.隐藏地区手动选择组;
   const urlTestName = `${name}-自动选择`;
   const homeTestName = `${name}-家宽节点`;
+  const fastTestName = `${name}-高速节点`;
+  const isRealRegion = regionDefinitions.some((region) => region.name === name);
   const hasHomeProxies =
-    ruleOptionsEnable.生成家宽节点组 &&
-    regionDefinitions.some((region) => region.name === name) &&
-    homeProxies.length > 0;
+    ruleOptionsEnable.生成家宽节点组 && isRealRegion && homeProxies.length > 0;
+  const hasFastProxies =
+    ruleOptionsEnable.生成高速节点组 && isRealRegion && fastProxies.length > 0;
   const groups = [
     {
       ...selectBaseOption,
@@ -630,6 +639,7 @@ function createRegionGroup(name, icon, proxies, homeProxies = []) {
       proxies: [
         ...(generateRegionAutoSelectEnabled ? [urlTestName] : []),
         ...(hasHomeProxies ? [homeTestName] : []),
+        ...(hasFastProxies ? [fastTestName] : []),
         ...proxies,
       ],
       hidden: hideManualSelectGroupEnabled,
@@ -648,6 +658,15 @@ function createRegionGroup(name, icon, proxies, homeProxies = []) {
       name: homeTestName,
       proxies: homeProxies,
       icon: `${iconBaseUrl}Home.svg`,
+      hidden: true,
+    });
+  }
+  if (hasFastProxies) {
+    groups.push({
+      ...urlTestBaseOption,
+      name: fastTestName,
+      proxies: fastProxies,
+      icon: `${iconBaseUrl}Available.svg`,
       hidden: true,
     });
   }
@@ -682,24 +701,40 @@ function buildRegionGroups(filteredProxies, customProxies) {
       (r) =>
         regionGroups[r.name].length > 0 &&
         (generateRateGroupEnabled || !rateRegionDefinitions.includes(r)) &&
-        (generateHomeGroupEnabled || !homeRegionDefinitions.includes(r)),
+        (generateHomeGroupEnabled || r.name !== homeRegionName) &&
+        (ruleOptionsEnable.生成高速节点组 || r.name !== fastRegionName),
     )
     .flatMap((r) => {
       const homeProxySet = new Set(regionGroups[homeRegionName]);
+      const fastProxySet = new Set(regionGroups[fastRegionName]);
+      const regionalProxies = regionGroups[r.name];
       const homeProxies = regionDefinitions.includes(r)
-        ? regionGroups[r.name].filter((proxyName) => homeProxySet.has(proxyName))
+        ? regionalProxies.filter((proxyName) => homeProxySet.has(proxyName))
         : [];
-      return createRegionGroup(r.name, r.icon, regionGroups[r.name], homeProxies);
+      const fastProxies = regionDefinitions.includes(r)
+        ? regionalProxies.filter((proxyName) => fastProxySet.has(proxyName))
+        : [];
+      return createRegionGroup(r.name, r.icon, regionalProxies, homeProxies, fastProxies);
     });
+
+  const generatedNames = new Set(generatedRegionGroups.map((group) => group.name));
 
   const globalHomeGroup = generatedRegionGroups.find((group) => group.name === homeRegionName);
   if (globalHomeGroup) {
-    const generatedNames = new Set(generatedRegionGroups.map((group) => group.name));
     const regionalHomeNames = regionDefinitions
       .map((region) => `${region.name}-家宽节点`)
       .filter((name) => generatedNames.has(name));
     const insertIndex = globalHomeGroup.proxies[0] === `${homeRegionName}-自动选择` ? 1 : 0;
     globalHomeGroup.proxies.splice(insertIndex, 0, ...regionalHomeNames);
+  }
+
+  const globalFastGroup = generatedRegionGroups.find((group) => group.name === fastRegionName);
+  if (globalFastGroup) {
+    const regionalFastNames = regionDefinitions
+      .map((region) => `${region.name}-高速节点`)
+      .filter((name) => generatedNames.has(name));
+    const insertIndex = globalFastGroup.proxies[0] === `${fastRegionName}-自动选择` ? 1 : 0;
+    globalFastGroup.proxies.splice(insertIndex, 0, ...regionalFastNames);
   }
 
   if (otherProxies.length > 0) {

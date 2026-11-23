@@ -3,6 +3,6 @@
   "commit": "0951a932944ed7fad65ea415b6cb81a555b4295b",
   "path": "Script/Script.js",
   "source_sha256": "13bc8855ff5faa09c5b4a86af54fb54b7b52effa70d8ccc6f4ed0a6dedf49119",
-  "output_sha256": "ca242e81211a9d0f4c055c8021246ae623988d06515c5b3982b0e17f09e9cc02",
+  "output_sha256": "21ded2ff219baa63905a58a2952ff52105f9a419563b33d3d40b59f76385479d",
   "patch": "shenb-region-home-v1"
 }
