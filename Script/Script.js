@@ -648,7 +648,7 @@ function createRegionGroup(name, icon, proxies, homeProxies = []) {
       name: homeTestName,
       proxies: homeProxies,
       icon: `${iconBaseUrl}Home.svg`,
-      hidden: false,
+      hidden: true,
     });
   }
   return groups;
