@@ -4,5 +4,6 @@
   "path": "Script/Script.js",
   "source_sha256": "13bc8855ff5faa09c5b4a86af54fb54b7b52effa70d8ccc6f4ed0a6dedf49119",
   "output_sha256": "21ded2ff219baa63905a58a2952ff52105f9a419563b33d3d40b59f76385479d",
-  "patch": "shenb-region-home-v1"
+  "patch": "shenb-region-home-v1",
+  "publisher": "github-actions"
 }
