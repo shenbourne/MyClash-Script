@@ -259,6 +259,7 @@ export function verifySource(source, upstreamSource) {
         }
       }
       if (autoPresent) {
+        equal(byName.get(autoName).hidden, true, `${prefix}: ${autoName}隐藏顶层卡片但保留地区内入口`);
         equal(
           byName.get(autoName),
           { ...expectedAutoOptions, name: autoName, proxies: names },
@@ -281,9 +282,9 @@ export function verifySource(source, upstreamSource) {
             name: homeName,
             proxies: homeNames,
             icon: expectedHomeIcon,
-            hidden: false,
+            hidden: true,
           },
-          `${prefix}: ${homeName}继承上游测速配置，仅覆盖名称、节点、Home.svg 与 hidden:false`,
+          `${prefix}: ${homeName}继承上游测速配置，隐藏顶层卡片但保留地区内入口`,
         );
         equal(home['include-all'], undefined, `${prefix}: ${homeName}不能绕过地区交集`);
         equal(home['include-all-proxies'], undefined, `${prefix}: ${homeName}不能包含全部节点`);
