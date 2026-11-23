@@ -5,11 +5,10 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { patchSource } from './patch.mjs';
 import { verifySource } from '../tests/verify.mjs';
+import { publishFiles } from './github-publish.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const upstreamRepo = 'AIsouler/MyClash';
-const apiBase = 'https://git.shenb.net/api/v1';
-const targetRepo = 'shenbourne/MyClash-Script';
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 async function request(url, options = {}) {
@@ -36,7 +35,13 @@ async function getText(url) {
 
 const commitsResponse = await request(
   `https://api.github.com/repos/${upstreamRepo}/commits?path=Script%2FScript.js&per_page=1`,
-  { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'shenb-MyClash-Script' } },
+  {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'shenb-MyClash-Script',
+      ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+    },
+  },
 );
 assert.ok(commitsResponse.ok, 'Cannot resolve upstream commit');
 const [upstreamCommit] = await commitsResponse.json();
@@ -60,6 +65,7 @@ const metadata = `${JSON.stringify({
   source_sha256: sha256(upstream),
   output_sha256: sha256(patched),
   patch: 'shenb-region-home-v1',
+  publisher: 'github-actions',
 }, null, 2)}\n`;
 const files = new Map([
   ['upstream/Script.js', upstream],
@@ -73,53 +79,12 @@ for (const [path, content] of files) {
 console.log(JSON.stringify({ upstream: commit, sourceUrl, verification }));
 if (!process.argv.includes('--publish')) process.exit(0);
 
-const token = process.env.GITEA_TOKEN;
-assert.ok(token, 'GITEA_TOKEN is required to publish');
-const headers = { Authorization: `token ${token}`, 'Content-Type': 'application/json' };
-const operations = [];
-const existingFiles = new Map();
-for (const [path, content] of files) {
-  const response = await request(`${apiBase}/repos/${targetRepo}/contents/${path}?ref=main`, { headers });
-  if (response.status === 404) {
-    operations.push({ operation: 'create', path, content: Buffer.from(content).toString('base64') });
-    continue;
-  }
-  const existing = await response.json();
-  assert.equal(existing.encoding, 'base64', `Unexpected encoding: ${path}`);
-  const previous = Buffer.from(existing.content.replace(/\s/g, ''), 'base64').toString('utf8');
-  existingFiles.set(path, previous);
-  if (previous !== content) {
-    operations.push({ operation: 'update', path, sha: existing.sha, content: Buffer.from(content).toString('base64') });
-  }
-}
-if (existingFiles.size !== 0) {
-  assert.equal(existingFiles.size, files.size, 'Incomplete managed files; refusing to overwrite');
-  const previousMetadata = JSON.parse(existingFiles.get('upstream/version.json'));
-  assert.equal(previousMetadata.patch, 'shenb-region-home-v1', 'Unmanaged metadata; refusing to overwrite');
-  assert.equal(sha256(existingFiles.get('Script/Script.js')), previousMetadata.output_sha256,
-    'Output was manually changed; refusing to overwrite');
-  assert.equal(sha256(existingFiles.get('upstream/Script.js')), previousMetadata.source_sha256,
-    'Stored upstream was manually changed; refusing to overwrite');
-}
-if (operations.length === 0) {
-  console.log('NO_CHANGE: upstream and generated files are already current; no commit created');
-  process.exit(0);
-}
-const published = await request(`${apiBase}/repos/${targetRepo}/contents`, {
-  method: 'POST',
-  headers,
-  body: JSON.stringify({
-    branch: 'main',
-    message: `chore: sync MyClash ${commit.slice(0, 12)} [skip ci]`,
-    files: operations,
-  }),
+const result = await publishFiles(files, {
+  token: process.env.GITHUB_TOKEN,
+  repository: process.env.GITHUB_REPOSITORY ?? 'shenbourne/MyClash-Script',
+  expectedHead: process.env.GITHUB_SHA,
 });
-assert.ok(published.ok, 'Publish rejected');
-const result = await published.json();
-for (const [path, content] of files) {
-  const response = await request(`${apiBase}/repos/${targetRepo}/contents/${path}?ref=main`, { headers });
-  assert.ok(response.ok, `Cannot verify published file: ${path}`);
-  const remote = await response.json();
-  assert.equal(Buffer.from(remote.content.replace(/\s/g, ''), 'base64').toString('utf8'), content, `Remote mismatch: ${path}`);
+if (result.noChange) {
+  console.log('NO_CHANGE: upstream and generated files are already current; no commit created');
 }
-console.log(JSON.stringify({ published: result.commit?.sha, changed: operations.map((operation) => operation.path), verified: true }));
+console.log(JSON.stringify(result));

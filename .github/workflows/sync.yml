@@ -1,0 +1,43 @@
+name: Sync MyClash upstream
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'tests/**'
+      - '.github/workflows/sync.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: myclash-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out this exact commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - name: Verify grouping and publication protection
+        run: |
+          node tests/verify.mjs Script/Script.js upstream/Script.js
+          node --test tests/github-publish.test.mjs
+      - name: Verify and synchronize
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/sync.mjs --publish

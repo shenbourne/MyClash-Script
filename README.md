@@ -6,7 +6,9 @@
 
 在支持 JavaScript 覆写的客户端中使用本仓库 `Script/Script.js` 的原始文件：
 
-`https://git.shenb.net/shenbourne/MyClash-Script/raw/branch/main/Script/Script.js`
+`https://raw.githubusercontent.com/shenbourne/MyClash-Script/main/Script/Script.js`
+
+jsDelivr 地址：`https://cdn.jsdelivr.net/gh/shenbourne/MyClash-Script@main/Script/Script.js`
 
 日本组示例：
 
@@ -25,13 +27,13 @@
 
 ## 自动化
 
-Gitea Actions 的 `Sync MyClash upstream` 每六小时运行，也可在 Actions 页面手动运行。Cron 使用 `17 */6 * * *`，具体显示时间以实例时区为准。
+GitHub Actions 的 `Sync MyClash upstream` 每六小时运行，也可在 Actions 页面手动运行。Cron 使用 `17 */6 * * *`，按 UTC 调度，即北京时间 02:17、08:17、14:17、20:17，实际启动可能延迟。
 
-现有 Gitea 没有执行器，因此为此仓库单独注册 Windows host 执行器，标签为 `shenb-myclash-windows`。执行器由当前 Windows 用户的计划任务启动；电脑须开机且该用户已登录。电脑离线时任务可能在 Gitea 排队，恢复后运行；这不是服务器独立运行的执行器。
+执行环境为 GitHub 托管的 Ubuntu 和 Node.js 24，不依赖本机开机、登录或代理。官方检出与 Node.js 组件锁定到提交，使用仅本仓库有效的临时 `GITHUB_TOKEN`，无需配置长期密钥。
 
 流程先解析上游脚本最新提交，再按不可变提交从 jsDelivr 下载，失败则使用 GitHub 原始文件。原始输入保存在 `upstream/Script.js`，版本和 SHA-256 保存在 `upstream/version.json`，定制输出保存在 `Script/Script.js`。
 
-先执行严格补丁和行为测试，全部通过才原子提交有变化的三个文件。没有变化时不创建提交。目标函数结构变化、测试失败、下载失败、文件存在并发修改时停止发布，保留上一版可用脚本。自动化只写这三个已管理文件；其他文件保持原样。凭据不写入仓库，运行使用 Gitea 临时令牌。
+先执行严格补丁和行为测试，全部通过才原子提交有变化的三个文件。没有变化时不创建提交。目标函数结构变化、测试失败、下载失败、文件存在并发修改时停止发布，保留上一版可用脚本。发布前校验远端已管理文件的 SHA-256，发现手工修改则停止；发布使用单一 Git tree/commit 和非强制分支更新，完成后回读三个文件。自动化只写这三个已管理文件；其他文件保持原样。同一仓库的同步任务串行执行。
 
 ## 本地验证
 
@@ -40,9 +42,12 @@ Gitea Actions 的 `Sync MyClash upstream` 每六小时运行，也可在 Actions
 ```powershell
 node scripts/patch.mjs upstream/Script.js Script/Script.js
 node tests/verify.mjs Script/Script.js upstream/Script.js
+node --test tests/github-publish.test.mjs
 node --use-env-proxy scripts/sync.mjs
 ```
 
-最后一条仅生成本地文件。带 `--publish` 时才通过 Gitea API 发布，且需要环境变量 `GITEA_TOKEN`。不要手动修改生成的 `Script/Script.js`；应修改补丁器并重新验证，避免下次同步覆盖手工更改。
+最后一条仅生成本地文件。带 `--publish` 时才通过 GitHub API 发布，且需要环境变量 `GITHUB_TOKEN`（具有目标仓库 Contents 写入权限）；工作流自动提供临时令牌。目标仓库使用 `GITHUB_REPOSITORY`，默认 `shenbourne/MyClash-Script`。不要手动修改生成的 `Script/Script.js`；应修改补丁器并重新验证，避免下次同步覆盖手工更改。
+
+本仓库从 Gitea 迁入，保留原始 Git 历史。旧 Gitea 仓库作为备份保留，后续自动更新以 GitHub 为准；原 Gitea 地址不会自动重定向，请更新客户端或 Sub-Store 中的覆写脚本地址。
 
 原始脚本版权和许可见 `LICENSE`；本仓库保留上游署名。
