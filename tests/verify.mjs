@@ -6,7 +6,7 @@ import { createContext, Script } from 'node:vm';
 
 const regions = ['香港', '日本', '美国', '新加坡', '台湾'];
 const specialRegions = ['低倍率节点', '高倍率节点', '家宽节点', '其他节点'];
-const homeSuffix = '-加宽选择';
+const homeSuffix = '-家宽节点';
 const autoSuffix = '-自动选择';
 const defaults = {
   极简国内外分流模式: false,
@@ -249,7 +249,7 @@ export function verifySource(source, upstreamSource) {
           ...(homePresent ? [homeName] : []),
           ...names,
         ],
-        `${prefix}: ${region}必须普通自动第一、加宽选择第二、原节点随后`,
+        `${prefix}: ${region}必须普通自动第一、家宽节点第二、原节点随后`,
       );
       equal(manual.type, 'select', `${prefix}: ${region}保持手动 select`);
       equal(manual.hidden, options.隐藏地区手动选择组, `${prefix}: ${region}手动隐藏开关`);
@@ -284,19 +284,43 @@ export function verifySource(source, upstreamSource) {
             icon: expectedHomeIcon,
             hidden: true,
           },
-          `${prefix}: ${homeName}继承上游测速配置，隐藏顶层卡片但保留地区内入口`,
+          `${prefix}: ${homeName}继承上游测速配置，隐藏独立卡片但保留选择入口`,
         );
         equal(home['include-all'], undefined, `${prefix}: ${homeName}不能绕过地区交集`);
         equal(home['include-all-proxies'], undefined, `${prefix}: ${homeName}不能包含全部节点`);
       }
     }
-
     const specialNodes = {
       低倍率节点: nodesOf((node) => node.rate === 'low'),
       高倍率节点: nodesOf((node) => node.rate === 'high'),
       家宽节点: nodesOf((node) => node.home),
       其他节点: nodesOf((node) => node.regions.length === 0),
     };
+    const globalHome = byName.get('家宽节点');
+    if (globalHome) {
+      const expectedRegionHomes = regions
+        .map((region) => `${region}${homeSuffix}`)
+        .filter((name) => allowedHomes.includes(name));
+      const expectedHomeProxies = [
+        ...(options.生成地区自动选择组 ? ['家宽节点-自动选择'] : []),
+        ...expectedRegionHomes,
+        ...specialNodes.家宽节点,
+      ];
+      equal(
+        globalHome.proxies,
+        expectedHomeProxies,
+        `${prefix}: 家宽节点必须依次包含自动选择、各地区家宽节点、原节点`,
+      );
+      equal(globalHome.hidden, options.隐藏地区手动选择组, `${prefix}: 家宽节点保留原手动隐藏行为`);
+      equal(globalHome.type, 'select', `${prefix}: 家宽节点保持手动 select`);
+      equal(globalHome.icon, expectedHomeIcon, `${prefix}: 家宽节点保留 Home 图标`);
+      for (const [key, value] of Object.entries(expectedSelectOptions)) {
+        if (!['name', 'icon', 'proxies', 'hidden'].includes(key)) {
+          equal(globalHome[key], value, `${prefix}: 家宽节点保留 ${key}`);
+        }
+      }
+    }
+
     for (const special of specialRegions) {
       const names = specialNodes[special];
       const enabled = special === '家宽节点'
@@ -307,11 +331,15 @@ export function verifySource(source, upstreamSource) {
       const autoPresent = present && options.生成地区自动选择组;
       equal(byName.has(special), present, `${prefix}: ${special}保持原生成条件`);
       equal(byName.has(autoName), autoPresent, `${prefix}: ${autoName}保持原生成条件`);
-      equal(byName.has(`${special}${homeSuffix}`), false, `${prefix}: ${special}不派生加宽组`);
+      equal(byName.has(`${special}${homeSuffix}`), false, `${prefix}: ${special}不派生家宽组`);
       if (!present) continue;
       equal(
         byName.get(special).proxies,
-        [...(autoPresent ? [autoName] : []), ...names],
+        [
+          ...(autoPresent ? [autoName] : []),
+          ...(special === '家宽节点' ? allowedHomes : []),
+          ...names,
+        ],
         `${prefix}: ${special}自动选择前移，原节点顺序保留`,
       );
       equal(
@@ -331,13 +359,13 @@ export function verifySource(source, upstreamSource) {
     equal(
       groups.filter((group) => group.name.endsWith(homeSuffix)).map((group) => group.name).sort(),
       [...allowedHomes].sort(),
-      `${prefix}: 只为真实地区生成非空加宽组`,
+      `${prefix}: 只为真实地区生成非空家宽组`,
     );
     const homeSet = new Set(allowedHomes);
     equal(
       [...(byName.get('GLOBAL')?.proxies ?? [])].sort(),
       groups.filter((group) => group.name !== 'GLOBAL').map((group) => group.name).sort(),
-      `${prefix}: GLOBAL 完整包含所有组且无悬空加宽引用`,
+      `${prefix}: GLOBAL 完整包含所有组且无悬空家宽引用`,
     );
     const available = new Set([...groups.map((group) => group.name), ...actual.output.proxies.map((proxy) => proxy.name)]);
     for (const group of groups) {
@@ -347,11 +375,11 @@ export function verifySource(source, upstreamSource) {
           `${prefix}: ${group.name}引用了不存在的节点或组 ${proxyName}`,
         );
       }
-      if (group.name !== 'GLOBAL' && !regionManualNames.has(group.name)) {
+      if (group.name !== 'GLOBAL' && group.name !== '家宽节点' && !regionManualNames.has(group.name)) {
         equal(
           (group.proxies ?? []).filter((name) => homeSet.has(name)),
           [],
-          `${prefix}: ${group.name}不得直接插入地区加宽组`,
+          `${prefix}: ${group.name}不得直接插入地区家宽组`,
         );
       }
     }
@@ -387,6 +415,7 @@ export function verifySource(source, upstreamSource) {
           expected.proxies = [
             ...(options.生成地区自动选择组 ? [ordinaryAuto] : []),
             ...(homeSet.has(`${original.name}${homeSuffix}`) ? [`${original.name}${homeSuffix}`] : []),
+            ...(original.name === '家宽节点' ? allowedHomes : []),
             ...original.proxies.filter((name) => name !== ordinaryAuto),
           ];
         }
@@ -442,7 +471,7 @@ export function verifySource(source, upstreamSource) {
       custom: [],
     },
     { 生成地区自动选择组: false },
-    '普通自动关闭仍生成加宽选择',
+          '普通自动关闭仍生成家宽选择',
   );
   verifyCase(
     {
@@ -454,7 +483,7 @@ export function verifySource(source, upstreamSource) {
       custom: [],
     },
     {},
-    '特殊组不派生地区加宽组',
+          '特殊组不派生地区家宽组',
   );
   verifyCase(
     {
