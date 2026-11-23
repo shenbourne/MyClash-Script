@@ -617,7 +617,7 @@ function createRegionGroup(name, icon, proxies, homeProxies = []) {
   const generateRegionAutoSelectEnabled = ruleOptionsEnable.生成地区自动选择组;
   const hideManualSelectGroupEnabled = ruleOptionsEnable.隐藏地区手动选择组;
   const urlTestName = `${name}-自动选择`;
-  const homeTestName = `${name}-加宽选择`;
+  const homeTestName = `${name}-家宽节点`;
   const hasHomeProxies =
     ruleOptionsEnable.生成家宽节点组 &&
     regionDefinitions.some((region) => region.name === name) &&
@@ -691,6 +691,16 @@ function buildRegionGroups(filteredProxies, customProxies) {
         : [];
       return createRegionGroup(r.name, r.icon, regionGroups[r.name], homeProxies);
     });
+
+  const globalHomeGroup = generatedRegionGroups.find((group) => group.name === homeRegionName);
+  if (globalHomeGroup) {
+    const generatedNames = new Set(generatedRegionGroups.map((group) => group.name));
+    const regionalHomeNames = regionDefinitions
+      .map((region) => `${region.name}-家宽节点`)
+      .filter((name) => generatedNames.has(name));
+    const insertIndex = globalHomeGroup.proxies[0] === `${homeRegionName}-自动选择` ? 1 : 0;
+    globalHomeGroup.proxies.splice(insertIndex, 0, ...regionalHomeNames);
+  }
 
   if (otherProxies.length > 0) {
     generatedRegionGroups.push(...createRegionGroup('其他节点', `${iconBaseUrl}WorldMap.svg`, otherProxies));
