@@ -1,9 +1,9 @@
 {
   "repository": "AIsouler/MyClash",
-  "commit": "f249621dd30a17157ae30e504ec176b84a0fdd73",
+  "commit": "c8b252db722f4be866350753429e9509120d6d9f",
   "path": "Script/Script.js",
-  "source_sha256": "824955eac137928f12ab3f60a16264ad776b39a411dfbde5c3b1a8212f87da72",
-  "output_sha256": "f18bbcc1f5f83824ae6cf691144e2038dbb64154519a6056849e006843ddb07d",
+  "source_sha256": "30e6821482d3d71f96146e4af5838db539aa33401c0c2a438811fd59f0231634",
+  "output_sha256": "197835158cb69c36bf53b949abebfc4cfb689b4fd2bf996c4b6ef1603a700215",
   "patch": "shenb-region-home-v1",
   "publisher": "github-actions"
 }
