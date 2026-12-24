@@ -14,6 +14,7 @@ const defaults = {
   隐藏地区手动选择组: false,
   生成家宽节点组: true,
   生成高速节点组: true,
+  生成家宽S02中继节点: true,
   生成地区自动选择组: true,
   生成高低倍率组: true,
   自动选择: true,
@@ -231,7 +232,21 @@ export function verifySource(source, upstreamSource) {
     equal(actual.input, configOf(fixture, preserveDns), `${prefix}: main 不得修改输入配置`);
     const retained = retainedEntries(fixture, options);
     const metadata = new Map(retained.map((node) => [node.id, node]));
-    const outputNodes = actual.output.proxies.filter((proxy) => proxy.type !== 'direct');
+    const relayCandidates = actual.output.proxies.filter(
+      (proxy) => proxy.type === 'socks5' && proxy.server === '100.110.1.2' && proxy.port === 17890,
+    );
+    const relayProxy = relayCandidates[0];
+    const relayName = relayProxy?.name ?? 'S02-中继';
+    const cloneProxies = actual.output.proxies.filter(
+      (proxy) =>
+        proxy['dialer-proxy'] === relayName && /^.+ \[S02中继(?: \d+)?\]$/u.test(proxy.name),
+    );
+    const relayProxySet = new Set(relayCandidates);
+    const cloneProxySet = new Set(cloneProxies);
+    const originalOutputProxies = actual.output.proxies.filter(
+      (proxy) => !relayProxySet.has(proxy) && !cloneProxySet.has(proxy),
+    );
+    const outputNodes = originalOutputProxies.filter((proxy) => proxy.type !== 'direct');
     equal(
       outputNodes.map((proxy) => proxy.password),
       retained.map((node) => node.id),
@@ -239,6 +254,94 @@ export function verifySource(source, upstreamSource) {
     );
     const nodesOf = (predicate) =>
       outputNodes.filter((proxy) => predicate(metadata.get(proxy.password))).map((proxy) => proxy.name);
+    const homeOriginalNames = nodesOf((node) => node.home);
+    const expectedRelayActive = Boolean(
+      options.生成家宽S02中继节点 &&
+      options.生成家宽节点组 &&
+      !options.极简国内外分流模式 &&
+      homeOriginalNames.length > 0,
+    );
+    equal(
+      relayCandidates.length,
+      expectedRelayActive ? 1 : 0,
+      `${prefix}: S02 中继代理仅在开关开启、非极简、家宽组启用且有家宽节点时生成`,
+    );
+    let expectedRelayName = 'S02-中继';
+    let relayNameIndex = 2;
+    const usedRelayNames = new Set(originalOutputProxies.map((proxy) => proxy.name));
+    while (usedRelayNames.has(expectedRelayName)) {
+      expectedRelayName = `S02-中继 ${relayNameIndex}`;
+      relayNameIndex += 1;
+    }
+    const cloneNameByOriginal = new Map();
+    if (expectedRelayActive) {
+      equal(relayProxy.name, expectedRelayName, `${prefix}: 家宽 S02 中继代理名称唯一且不覆盖原有代理`);
+      equal(
+        relayProxy,
+        {
+          name: expectedRelayName,
+          type: 'socks5',
+          server: '100.110.1.2',
+          port: 17890,
+          udp: true,
+        },
+        `${prefix}: S02 中继仅包含指定 socks5 字段且不写入凭据`,
+      );
+      const usedCloneNames = new Set([
+        ...originalOutputProxies.map((proxy) => proxy.name),
+        expectedRelayName,
+        ...groups.map((group) => group.name),
+      ]);
+      for (const originalName of homeOriginalNames) {
+        let candidate = `${originalName} [S02中继]`;
+        let index = 2;
+        while (usedCloneNames.has(candidate)) {
+          candidate = `${originalName} [S02中继 ${index}]`;
+          index += 1;
+        }
+        usedCloneNames.add(candidate);
+        cloneNameByOriginal.set(originalName, candidate);
+      }
+      const originalByName = new Map(originalOutputProxies.map((proxy) => [proxy.name, proxy]));
+      const expectedClones = homeOriginalNames.map((originalName) => ({
+        ...originalByName.get(originalName),
+        name: cloneNameByOriginal.get(originalName),
+        'dialer-proxy': expectedRelayName,
+      }));
+      equal(
+        cloneProxies,
+        expectedClones,
+        `${prefix}: 家宽原始节点按顺序生成完整字段克隆，仅改 name 与 dialer-proxy`,
+      );
+      equal(
+        cloneProxies.map((proxy) => proxy.name),
+        [...cloneNameByOriginal.values()],
+        `${prefix}: 中继克隆顺序与原始家宽节点顺序一致`,
+      );
+    } else {
+      equal(cloneProxies.length, 0, `${prefix}: 不生成任何 S02 中继克隆`);
+      equal(relayCandidates.length, 0, `${prefix}: 不产生无用的 S02 代理`);
+      equal(
+        actual.output.proxies.filter((proxy) => proxy['dialer-proxy']?.startsWith('S02-中继')),
+        [],
+        `${prefix}: 无可被误用的 S02 中继 dialer-proxy`,
+      );
+    }
+    const cloneNames = [...cloneNameByOriginal.values()];
+    const cloneNameSet = new Set(cloneNames);
+    const withHomeRelays = (names) =>
+      expectedRelayActive ? [...names, ...names.map((name) => cloneNameByOriginal.get(name))] : [...names];
+    const subscriptionCount = retained.length - fixture.custom.length;
+    const expectedOutputProxies = [
+      ...originalOutputProxies.slice(0, subscriptionCount),
+      ...(expectedRelayActive ? [relayProxy, ...cloneProxies] : []),
+      ...originalOutputProxies.slice(subscriptionCount),
+    ];
+    equal(
+      actual.output.proxies,
+      expectedOutputProxies,
+      `${prefix}: S02 代理与克隆不覆盖原节点，且位于订阅原节点之后、自定义节点之前`,
+    );
     const allowedHomes = [];
     const allowedFasts = [];
     const regionManualNames = new Set();
@@ -289,7 +392,11 @@ export function verifySource(source, upstreamSource) {
       if (homePresent) {
         allowedHomes.push(homeName);
         const home = byName.get(homeName);
-        equal(home.proxies, homeNames, `${prefix}: ${homeName}仅含当前地区与家宽交集`);
+        equal(
+          home.proxies,
+          withHomeRelays(homeNames),
+          `${prefix}: ${homeName}先列当前地区原始家宽节点，再按相同顺序追加 S02 中继克隆`,
+        );
         equal(
           new Set(home.proxies).size,
           home.proxies.length,
@@ -300,7 +407,7 @@ export function verifySource(source, upstreamSource) {
           {
             ...expectedAutoOptions,
             name: homeName,
-            proxies: homeNames,
+            proxies: withHomeRelays(homeNames),
             icon: expectedHomeIcon,
             hidden: true,
           },
@@ -343,12 +450,12 @@ export function verifySource(source, upstreamSource) {
       const expectedHomeProxies = [
         ...(options.生成地区自动选择组 ? ['家宽节点-自动选择'] : []),
         ...expectedRegionHomes,
-        ...specialNodes.家宽节点,
+        ...withHomeRelays(specialNodes.家宽节点),
       ];
       equal(
         globalHome.proxies,
         expectedHomeProxies,
-        `${prefix}: 家宽节点必须依次包含自动选择、各地区家宽节点、原节点`,
+        `${prefix}: 家宽节点必须依次包含自动选择、各地区家宽节点、原始家宽节点、S02 中继克隆`,
       );
       equal(globalHome.hidden, options.隐藏地区手动选择组, `${prefix}: 家宽节点保留原手动隐藏行为`);
       equal(globalHome.type, 'select', `${prefix}: 家宽节点保持手动 select`);
@@ -405,9 +512,9 @@ export function verifySource(source, upstreamSource) {
           ...(autoPresent ? [autoName] : []),
           ...(special === '家宽节点' ? allowedHomes : []),
           ...(special === '高速节点' ? allowedFasts : []),
-          ...names,
+          ...(special === '家宽节点' ? withHomeRelays(names) : names),
         ],
-        `${prefix}: ${special}自动选择前移，地区分组入口随后，原节点顺序保留`,
+        `${prefix}: ${special}自动选择前移，地区分组入口随后，原节点顺序保留，家宽克隆追加在原始单节点之后`,
       );
       equal(
         byName.get(special).hidden,
@@ -417,7 +524,11 @@ export function verifySource(source, upstreamSource) {
       if (autoPresent) {
         equal(
           byName.get(autoName),
-          { ...expectedAutoOptions, name: autoName, proxies: names },
+          {
+            ...expectedAutoOptions,
+            name: autoName,
+            proxies: special === '家宽节点' ? withHomeRelays(names) : names,
+          },
           `${prefix}: ${special}保留原自动组策略`,
         );
       }
@@ -446,7 +557,29 @@ export function verifySource(source, upstreamSource) {
       groups.filter((group) => group.name !== 'GLOBAL').map((group) => group.name).sort(),
       `${prefix}: GLOBAL 完整包含所有组且无悬空家宽引用`,
     );
+    if (expectedRelayActive) {
+      equal(
+        (byName.get('GLOBAL')?.proxies ?? []).filter(
+          (name) => name === relayProxy.name || cloneNameSet.has(name),
+        ),
+        [],
+        `${prefix}: GLOBAL 不直接列入 S02 中继代理或任何中继克隆`,
+      );
+    }
+    equal(
+      new Set(actual.output.proxies.map((proxy) => proxy.name)).size,
+      actual.output.proxies.length,
+      `${prefix}: 输出代理名称全局唯一，中继不覆盖原节点或自定义节点`,
+    );
     const available = new Set([...groups.map((group) => group.name), ...actual.output.proxies.map((proxy) => proxy.name)]);
+    for (const proxy of actual.output.proxies) {
+      if (proxy['dialer-proxy'] === undefined) continue;
+      truth(
+        available.has(proxy['dialer-proxy']),
+        `${prefix}: 节点 ${proxy.name} 的 dialer-proxy ${proxy['dialer-proxy']} 必须指向存在节点或组`,
+      );
+    }
+    const relayMemberGroups = new Set(['家宽节点', '家宽节点-自动选择', ...allowedHomes]);
     for (const group of groups) {
       for (const proxyName of group.proxies ?? []) {
         truth(
@@ -468,6 +601,20 @@ export function verifySource(source, upstreamSource) {
           `${prefix}: ${group.name}不得直接插入地区高速组`,
         );
       }
+      if (expectedRelayActive) {
+        equal(
+          (group.proxies ?? []).filter((name) => name === relayProxy.name),
+          [],
+          `${prefix}: ${group.name}不得把 S02 中继代理本身列入选择`,
+        );
+        if (!relayMemberGroups.has(group.name)) {
+          equal(
+            (group.proxies ?? []).filter((name) => cloneNameSet.has(name)),
+            [],
+            `${prefix}: ${group.name}不得包含 S02 中继克隆`,
+          );
+        }
+      }
     }
     if (options.极简国内外分流模式) {
       equal(
@@ -485,9 +632,9 @@ export function verifySource(source, upstreamSource) {
     }
     if (baseline) {
       equal(
-        withoutGroups(actual.output),
+        { ...withoutGroups(actual.output), proxies: originalOutputProxies },
         withoutGroups(baseline.output),
-        `${prefix}: DNS、hosts、规则、providers、节点及所有非目标字段与上游一致`,
+        `${prefix}: DNS、hosts、规则、providers、原代理及所有非目标字段与上游一致`,
       );
       equal(
         groups.filter((group) => !addedSet.has(group.name)).map((group) => group.name),
@@ -498,13 +645,17 @@ export function verifySource(source, upstreamSource) {
         const expected = structuredClone(original);
         if (regionManualNames.has(original.name) || specialRegions.includes(original.name)) {
           const ordinaryAuto = `${original.name}${autoSuffix}`;
+          const originalProxies = original.proxies.filter((name) => name !== ordinaryAuto);
           expected.proxies = [
             ...(options.生成地区自动选择组 ? [ordinaryAuto] : []),
             ...(homeSet.has(`${original.name}${homeSuffix}`) ? [`${original.name}${homeSuffix}`] : []),
             ...(fastSet.has(`${original.name}${fastSuffix}`) ? [`${original.name}${fastSuffix}`] : []),
             ...(original.name === '家宽节点' ? allowedHomes : []),
-            ...original.proxies.filter((name) => name !== ordinaryAuto),
+            ...originalProxies,
+            ...(original.name === '家宽节点' && expectedRelayActive ? cloneNames : []),
           ];
+        } else if (original.name === '家宽节点-自动选择' && expectedRelayActive) {
+          expected.proxies = [...expected.proxies, ...cloneNames];
         }
         const candidateGroup = structuredClone(byName.get(original.name));
         if (original.name === 'GLOBAL') {
@@ -539,11 +690,29 @@ export function verifySource(source, upstreamSource) {
     { 屏蔽代理QUIC流量: true },
     { 链式代理: true },
     { 链式代理: true, 极简国内外分流模式: true },
+    { 生成家宽S02中继节点: false },
+    { 生成家宽S02中继节点: false, 生成地区自动选择组: false, 隐藏地区手动选择组: true },
   ];
   for (const options of extraOptions) {
     verifyCase(mixedFixture(), options, `原功能回归 ${JSON.stringify(options)}`);
   }
   verifyCase(mixedFixture(), {}, '保留订阅私有 DNS', true);
+  verifyCase(mixedFixture(), { 生成家宽S02中继节点: false }, 'S02 中继开关关闭');
+  verifyCase(
+    mixedFixture(),
+    { 生成家宽S02中继节点: true, 生成家宽节点组: false },
+    'S02 中继开启但家宽组关闭',
+  );
+  verifyCase(
+    mixedFixture(),
+    { 生成家宽S02中继节点: true, 极简国内外分流模式: true },
+    'S02 中继开启但极简模式关闭家宽组',
+  );
+  verifyCase(
+    mixedFixture(),
+    { 生成家宽S02中继节点: true, 链式代理: true },
+    'S02 中继与链式代理共存',
+  );
   verifyCase(
     {
       name: '全部地区无家宽、无自定义节点',
@@ -604,6 +773,36 @@ export function verifySource(source, upstreamSource) {
     {},
     '自定义家宽参与地区交集',
   );
+  verifyCase(
+    {
+      name: 'S02 中继克隆与订阅、自定义节点重名冲突',
+      entries: [
+        entry('hk-base', '香港 住宅 A', ['香港'], { home: true }),
+        entry('hk-suffix-used', '香港 住宅 A [S02中继]', ['香港'], { home: true }),
+        entry('hk-suffix-used-2', '香港 住宅 A [S02中继 2]', ['香港'], { home: true }),
+        entry('hk-custom-base', 'HK 住宅 C', ['香港'], { home: true }),
+        entry('jp-normal', 'JP 普通', ['日本']),
+      ],
+      custom: [
+        entry('custom-suffix-used', '🇭🇰 HK 住宅 C [S02中继]', ['香港'], { home: true }),
+        entry('custom-home', '日本 住宅 自定义', ['日本'], { home: true }),
+      ],
+    },
+    {},
+    'S02 中继克隆名冲突使用唯一后缀',
+  );
+  verifyCase(
+    {
+      name: 'S02 代理名与订阅原节点重名',
+      entries: [
+        entry('relay-name-used', 'S02-中继', []),
+        entry('hk-home', '香港 住宅 A', ['香港'], { home: true }),
+      ],
+      custom: [],
+    },
+    {},
+    'S02 中继代理名冲突仍不覆盖原节点',
+  );
 
   truth(
     /^function\s+main\s*\(\s*config\s*\)/u.test(metadata.mainSource),
@@ -620,8 +819,8 @@ export function verifySource(source, upstreamSource) {
     equal(metadata.mainSource, originalMetadata.mainSource, '原 main(config) 实现完整保留');
     equal(
       metadata.options,
-      { ...originalMetadata.options, 生成高速节点组: true },
-      '原开关及默认值完整保留，仅新增默认开启的高速开关',
+      { ...originalMetadata.options, 生成高速节点组: true, 生成家宽S02中继节点: true },
+      '原开关及默认值完整保留，仅新增默认开启的高速与家宽 S02 中继开关',
     );
   }
 
@@ -629,7 +828,7 @@ export function verifySource(source, upstreamSource) {
     checks,
     scenarios,
     comparedWithUpstream: Boolean(upstream),
-    summary: `${scenarios} 个场景、${checks} 项断言通过；覆盖 ${2 ** matrixOptions.length} 组开关组合、地区交集与原功能回归`
+    summary: `${scenarios} 个场景、${checks} 项断言通过；覆盖 ${2 ** matrixOptions.length} 组开关组合、家宽 S02 中继、地区交集与原功能回归`
       + (upstream ? '，已逐项对比上游输出。' : '；未提供上游源码，未执行上游差异比较。'),
   };
 }

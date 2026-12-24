@@ -25,6 +25,10 @@ jsDelivr 地址：`https://cdn.jsdelivr.net/gh/shenbourne/MyClash-Script@main/Sc
 
 `生成家宽节点组: false` 同时禁用全局和地区家宽组；新增 `生成高速节点组: false` 同时禁用全局和地区高速组，默认开启，独立于家宽开关。`生成地区自动选择组: false` 禁用普通自动选择组，保留地区家宽和高速测速入口。隐藏手动组、倍率组、极简模式、自定义节点和链式代理继续遵循上游设置。上游默认开关不会被强制改写。
 
+新增 `生成家宽S02中继节点: true` 开关（默认开启）。当且仅当家宽节点组开启、非极简模式且存在家宽组时，额外输出顶层 socks5 代理 `S02-中继`（`server: 100.110.1.2`、`port: 17890`、`udp: true`，不包含用户名或密码等凭据），并为进入家宽组的原始家宽节点（包括订阅过滤/去重后的节点与命中的自定义家宽节点）生成克隆。克隆保留原代理全部字段，仅修改 `name` 与 `dialer-proxy`；名称默认追加 `[S02中继]`，若冲突则依次使用 `[S02中继 2]`、`[S02中继 3]` 等唯一后缀，不覆盖原节点或自定义节点。
+
+S02 中继通过 Tailscale 私网地址 `100.110.1.2:17890` 转发，本机需要能通过 Tailscale 访问该端点；脚本不配置 Tailscale 认证，也不写入任何中继凭据，端点安全依赖 Tailscale 私网边界。中继克隆只追加到家宽组：全局「家宽节点」手动组（排在原有自动选择、地区家宽入口和原始家宽单节点之后）、存在时的「家宽节点-自动选择」，以及每个实际存在的「地区-家宽节点」。原始直连节点始终排在前面且顺序不变；克隆不会加入普通地区组、地区自动选择组、高速组、其他节点组、极简模式或其他分流组，`GLOBAL` 仍只包含策略组清单。`生成家宽S02中继节点: false`、`生成家宽节点组: false` 或极简模式下不输出 `S02-中继` 代理或任何克隆，保留既有输出。
+
 ## 自动化
 
 GitHub Actions 的 `Sync MyClash upstream` 每六小时运行，也可在 Actions 页面手动运行。Cron 使用 `17 */6 * * *`，按 UTC 调度，即北京时间 02:17、08:17、14:17、20:17，实际启动可能延迟。
@@ -42,7 +46,7 @@ GitHub Actions 的 `Sync MyClash upstream` 每六小时运行，也可在 Action
 ```powershell
 node scripts/patch.mjs upstream/Script.js Script/Script.js
 node tests/verify.mjs Script/Script.js upstream/Script.js
-node --test tests/github-publish.test.mjs
+node --test tests/github-publish.test.mjs tests/concord-tailscale.test.mjs
 node --use-env-proxy scripts/sync.mjs
 ```
 

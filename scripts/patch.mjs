@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const marker = '/* shenb-region-home-v1 */';
 
 const originalOptions = '  生成家宽节点组: true, // 是否生成家宽（住宅/原生 IP）节点策略组\n';
-const replacementOptions = '  生成家宽节点组: true, // 是否生成家宽（住宅/原生 IP）节点策略组\n  生成高速节点组: true, // 是否生成高速（游戏/高速）节点策略组\n';
+const replacementOptions = '  生成家宽节点组: true, // 是否生成家宽（住宅/原生 IP）节点策略组\n  生成高速节点组: true, // 是否生成高速（游戏/高速）节点策略组\n  生成家宽S02中继节点: true, // 是否为家宽节点生成经 S02 中继转发的克隆节点\n';
 
 const originalDefs = [
   '// 定义家宽（住宅/原生 IP）节点策略组',
@@ -78,6 +78,30 @@ const originalFunction = `function createRegionGroup(name, icon, proxies) {
   ];
 }`;
 const replacementFunction = `${marker}
+let homeS02RelayState = null;
+
+function uniqueHomeS02RelayProxyName(usedNames) {
+  let name = 'S02-中继';
+  let index = 2;
+  while (usedNames.has(name)) {
+    name = \`S02-中继 \${index}\`;
+    index += 1;
+  }
+  usedNames.add(name);
+  return name;
+}
+
+function uniqueHomeS02CloneName(baseName, usedNames) {
+  let name = \`\${baseName} [S02中继]\`;
+  let index = 2;
+  while (usedNames.has(name)) {
+    name = \`\${baseName} [S02中继 \${index}]\`;
+    index += 1;
+  }
+  usedNames.add(name);
+  return name;
+}
+
 function createRegionGroup(name, icon, proxies, homeProxies = [], fastProxies = []) {
   const generateRegionAutoSelectEnabled = ruleOptionsEnable.生成地区自动选择组;
   const hideManualSelectGroupEnabled = ruleOptionsEnable.隐藏地区手动选择组;
@@ -165,7 +189,86 @@ const replacementCall = `    .flatMap((r) => {
       .filter((name) => generatedNames.has(name));
     const insertIndex = globalFastGroup.proxies[0] === \`\${fastRegionName}-自动选择\` ? 1 : 0;
     globalFastGroup.proxies.splice(insertIndex, 0, ...regionalFastNames);
+  }
+
+  homeS02RelayState = null;
+  if (globalHomeGroup && ruleOptionsEnable.生成家宽节点组 && ruleOptionsEnable.生成家宽S02中继节点) {
+    const homeOriginalNames = [...regionGroups[homeRegionName]];
+    if (homeOriginalNames.length > 0) {
+      const proxyByName = new Map([...filteredProxies, ...customProxies].map((proxy) => [proxy.name, proxy]));
+      const usedHomeS02Names = new Set([
+        ...filteredProxies.map((proxy) => proxy.name),
+        ...customProxies.map((proxy) => proxy.name),
+        ...directProxies.map((proxy) => proxy.name),
+        ...generatedRegionGroups.map((group) => group.name),
+      ]);
+      const relayName = uniqueHomeS02RelayProxyName(usedHomeS02Names);
+      const clones = homeOriginalNames.map((sourceName) => ({
+        sourceName,
+        cloneName: uniqueHomeS02CloneName(sourceName, usedHomeS02Names),
+      }));
+      const cloneNameBySource = new Map(clones.map((clone) => [clone.sourceName, clone.cloneName]));
+      const cloneNames = clones.map((clone) => clone.cloneName);
+
+      homeS02RelayState = {
+        enabled: true,
+        relayName,
+        clones,
+        sources: proxyByName,
+      };
+
+      globalHomeGroup.proxies.push(...cloneNames);
+
+      const globalHomeAutoGroup = generatedRegionGroups.find(
+        (group) => group.name === \`\${homeRegionName}-自动选择\`,
+      );
+      if (globalHomeAutoGroup) {
+        globalHomeAutoGroup.proxies = [...globalHomeAutoGroup.proxies, ...cloneNames];
+      }
+
+      for (const region of regionDefinitions) {
+        const regionalHomeGroup = generatedRegionGroups.find(
+          (group) => group.name === \`\${region.name}-家宽节点\`,
+        );
+        if (!regionalHomeGroup) continue;
+        regionalHomeGroup.proxies = [
+          ...regionalHomeGroup.proxies,
+          ...regionalHomeGroup.proxies.map((name) => cloneNameBySource.get(name)).filter(Boolean),
+        ];
+      }
+    }
   }`;
+
+const originalDnsReturn = '  return { dns, hosts, proxies: mappedProxies };\n}';
+const replacementDnsReturn = `  const homeS02State = homeS02RelayState;
+  homeS02RelayState = null;
+  let homeS02RelayProxies = [];
+  if (
+    homeS02State &&
+    homeS02State.enabled &&
+    ruleOptionsEnable.生成家宽节点组 &&
+    ruleOptionsEnable.生成家宽S02中继节点 &&
+    !ruleOptionsEnable.极简国内外分流模式 &&
+    homeS02State.clones.length > 0
+  ) {
+    const mappedProxyByName = new Map(mappedProxies.map((proxy) => [proxy.name, proxy]));
+    const relayProxy = {
+      name: homeS02State.relayName,
+      type: 'socks5',
+      server: '100.110.1.2',
+      port: 17890,
+      udp: true,
+    };
+    const clones = homeS02State.clones
+      .map(({ sourceName, cloneName }) => {
+        const source = mappedProxyByName.get(sourceName) ?? homeS02State.sources.get(sourceName);
+        return source ? { ...source, name: cloneName, 'dialer-proxy': homeS02State.relayName } : null;
+      })
+      .filter(Boolean);
+    homeS02RelayProxies = [relayProxy, ...clones];
+  }
+  return { dns, hosts, proxies: [...mappedProxies, ...homeS02RelayProxies] };
+}`;
 function replaceOnce(source, before, after) {
   assert.equal(source.split(before).length - 1, 1, 'Upstream patch target changed; refusing to publish');
   return source.replace(before, after);
@@ -185,6 +288,7 @@ export function patchSource(source) {
   patched = replaceOnce(patched, originalFunction, replacementFunction);
   patched = replaceOnce(patched, originalFilter, replacementFilter);
   patched = replaceOnce(patched, originalCall, replacementCall);
+  patched = replaceOnce(patched, originalDnsReturn, replacementDnsReturn);
   new vm.Script(patched);
   return patched;
 }
