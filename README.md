@@ -48,6 +48,21 @@ node --use-env-proxy scripts/sync.mjs
 
 最后一条仅生成本地文件。带 `--publish` 时才通过 GitHub API 发布，且需要环境变量 `GITHUB_TOKEN`（具有目标仓库 Contents 写入权限）；工作流自动提供临时令牌。目标仓库使用 `GITHUB_REPOSITORY`，默认 `shenbourne/MyClash-Script`。不要手动修改生成的 `Script/Script.js`；应修改补丁器并重新验证，避免下次同步覆盖手工更改。
 
+## Concord / FlClash Tailscale 清理脚本
+
+`Script/ConcordTailscale.js` 是独立维护的 Sub-Store 脚本，不参与上面的上游自动同步，也不修改 `Script/Script.js`。
+
+适用于由客户端应用自身设置管理 `mesh.tailscale` 的 Concord 宿主（例如 FlClash，其界面 Tailscale 开关关闭时会覆盖订阅内的 `mesh.tailscale`）：
+
+1. 移除 `type: tailscale` 节点，避免 Concord 报 `proxy type 'tailscale' is not supported` 或隔离节点警告。
+2. 从所有策略组中移除 `Tailscale`、`TAILSCALE` 引用；被清空的组回退为 `DIRECT`。
+3. 删除目标为 `Tailscale`/`TAILSCALE` 的规则，清理指向已移除节点的 `dialer-proxy` 和 `ts://`/`tailscale://` DNS。
+4. 删除配置中的 `mesh.tailscale`，不再向组或规则注入 `TAILSCALE`，避免应用开关关闭时出现 `'TAILSCALE' not found`。
+
+原始地址：`https://raw.githubusercontent.com/shenbourne/MyClash-Script/main/Script/ConcordTailscale.js`
+
+本地验证：`node --test tests/concord-tailscale.test.mjs`。
+
 本仓库从 Gitea 迁入，保留原始 Git 历史。旧 Gitea 仓库作为备份保留，后续自动更新以 GitHub 为准；原 Gitea 地址不会自动重定向，请更新客户端或 Sub-Store 中的覆写脚本地址。
 
 原始脚本版权和许可见 `LICENSE`；本仓库保留上游署名。
